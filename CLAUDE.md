@@ -71,3 +71,5 @@ APK goes to the user via SendUserFile + `C:\Users\HP\Downloads` (device_commit_f
   `:stream-filter=prefetch` (128 MB ring buffer, 1 MB reads, forward seek threshold 128 MB) → jumps inside it play from memory.
   Grey bar = (readBytes − demuxReadBytes − value at the last jump) ÷ smoothed demuxBitrate + 3 s; resets to 0 on every jump/new media
   (`markSeek`), so it never shows more than is really there. Not yet tested on the tablet.
+- 1.5.2: "📺 Free Channels" card (added in 1.3.0) REMOVED on user's request (was only a trial) – code deleted from android-post.js + android.css.
+  Do not add it back.
