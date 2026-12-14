@@ -6,7 +6,9 @@ Owner: Alnur (writes romanized Gujarati / Gujarati; answer in the same, short an
 - Plain Android app (Java, minSdk 26, arm64 + armv7). No local Android SDK is reachable from Claude's sandbox:
   **GitHub Actions builds the APK** on every push to `main` (`.github/workflows/build.yml`), then force-pushes the APK to the
   **`apk` branch** (artifact downloads are blocked by the sandbox proxy; `git fetch --depth 1 origin apk` works).
-- `MainActivity` = WebView showing the SAME web UI as the Windows app, served from `app/src/main/assets/www` at `https://app.alnur/`.
+- **Since 2.0.0 the tablet looks and works like the iPhone app** (his wish 2026-12-14: "make it exactly like iOS").
+  `MainActivity` = WebView showing `ios.html` (source `web/ios/ios.html|css|js`, copied to `app/src/main/assets/www/` – copy after every edit),
+  served at `https://app.alnur/`. The old Windows-style UI (index.html/app.js) is still in assets but no longer opened.
   `https://app.alnur/proxy?u=URL&ua=UA&h={json headers}` fetches from the IPTV server in Java (UA + redirects, no CORS).
 - `PlayerActivity` = native full-screen player on **libVLC 3.6.0** (`org.videolan.android:libvlc-all`), touch controls
   (tap, swipe right=volume / left=brightness, double-tap ±10s, fling=channel, 123 number pad, audio/CC/aspect), resume, auto-next episode.
@@ -17,6 +19,29 @@ Owner: Alnur (writes romanized Gujarati / Gujarati; answer in the same, short an
   When the shared UI changes on Windows, re-sync here.
 - Signing key `app/alnur-release.jks` (password in app/build.gradle) – every update MUST use the same key or Android refuses to update.
 - Bump `versionCode` + `versionName` in `app/build.gradle` (and `BuildConfigHolder.VERSION`) for each release.
+
+## 2.0.0 – iPhone-style app (what to keep in sync with repo alnur-iptv-iphone)
+- Web UI (`web/ios/ios.js`): floating glass tab bar Home · Live · Movies · Series · Library, ⚙ Settings sheet (Home + Library),
+  coloured blob background (accent + 2 colours, light/dark), glass search capsule, inset-grouped glass rows, Live = categories →
+  channel rows (logo tile, CH n), Movies/Series = categories → 2:3 poster grid → detail page (hero backdrop/TMDB, Play/Resume,
+  Play from start, Download, ★, Story/Cast/Director, seasons + episodes with ⬇, More like this), Home = Continue-watching hero +
+  rows (Continue, Favourite channels, Last channels, Recently added movies/series), Library = Downloads, Continue Watching,
+  Favourites per kind (Edit: ▲▼ order / remove), Recently Watched, Clear history. Long-press = action sheet (favourite, play,
+  download, Lock with PIN). Settings: users (switch / long-press remove / add), Appearance Auto/Light/Dark + 8 accents,
+  parental PIN, account, player (format, buffer, auto next), Sound boost slider, TMDB key, lists refresh, logout, version.
+  Same storage keys as before (users, settings, fav/recent/cont/pos/durs/lockedCats `_<userId>`, lists in IndexedDB).
+  Long lists drawn in chunks (`lazyList`, IntersectionObserver). Blur only on tab bar / search / nav / sheets (speed).
+  Test: `/home/claude/pt/ios.js W H prefix 'steps'` (Playwright + windows repo test/mock.js on :8899 + test/android/srv.js on :9900).
+- Player (`PlayerActivity` rewritten like PlayerView.swift): top ⌄/✕ · title + CATEGORY · Link · Download · TV Guide · Open in VLC · ★
+  (portrait: ⬇ + ⋯ menu); portrait shows big transport in the middle; bottom glass capsule (VOD: time · ScrubBar white/grey/faint ·
+  tap −remaining⇄total; live: LIVE / GO LIVE (−behind) + elapsed) and mute · screen (Fit/Fill/16:9/4:3) · transport · Sound panel
+  (boost 100–200 %, ⚠ >150 %) · CC · Audio · ⚙ (speed, sleep timer, screen, channel number) · PiP · portrait/full screen.
+  Gestures: tap · double tap L/R −/+10 s adding up · hold right 2x · left third brightness · right third volume (stops at 100 %,
+  2nd swipe boosts to 200 %) · middle up = landscape/Fill, down = unzoom/portrait/close · edge swipe or Android Back = Back
+  (landscape → portrait, portrait → close) · Home = PiP. Volume ‑ button resets boost first. Opens in landscape; forced orientation
+  is released once the tablet is physically turned that way (OrientationEventListener). Auto-level REMOVED (iPhone removed it too).
+  Auto-next episode = 5 s glass box (Play now / Cancel). Error box (Try again / Next channel / Close).
+  Rec (live) = libVLC mp.record → Library → Recordings. Not on the tablet (iPhone has): online subtitles search.
 
 ## IPTV server facts (same account as Windows app)
 - Xtream Codes, http://toxicplay1.com:8080, account allows **1 connection at a time** (PC and tablet share it).
@@ -86,3 +111,7 @@ APK goes to the user via SendUserFile + `C:\Users\HP\Downloads` (device_commit_f
   −remaining (pref "player"), auto-next episode = 5 s countdown (tap to cancel), portrait top chips = icons only.
   Web test: Playwright + iOS repo test/mock.js + a tiny /proxy server (scratch). Not in 1.6.0 (iPhone has it): online subtitle search
   in the player, TV Guide (server has no EPG). Not yet tested on the tablet.
+- 2.0.0 (2026-12-14, a second chat): REPLACES 1.6.0's approach (android-ios.js patched onto the Windows UI) with a separate
+  iPhone-style web app `web/ios/` (opened at ios.html) + a rewritten iOS-style PlayerActivity (see section above).
+  Kept from 1.6.0: ⏺ Rec in the player (live), Library → Recordings (bridge recList/recPlay/recDelete), nightMode bridge +
+  __onNightChanged. android-ios.* stay only for the old index.html UI. Not yet tested on the tablet.

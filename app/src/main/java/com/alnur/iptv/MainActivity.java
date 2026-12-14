@@ -49,7 +49,8 @@ public class MainActivity extends Activity {
         inst = this;
         WebView.setWebContentsDebuggingEnabled(true);
         web = new WebView(this);
-        web.setBackgroundColor(Color.parseColor("#F3F5FA"));
+        web.setBackgroundColor(Color.parseColor("#EFF1F9"));
+        applyBars(false);
         setContentView(web);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -83,13 +84,27 @@ public class MainActivity extends Activity {
             }
         });
         if (b != null) web.restoreState(b);
-        else web.loadUrl("https://" + HOST + "/index.html");
+        else web.loadUrl("https://" + HOST + "/ios.html"); // iPhone-style UI (web/ios); the old Windows-style UI stays at /index.html
+    }
+
+    void applyBars(boolean dark) {
+        int bg = dark ? Color.parseColor("#0A0D14") : Color.parseColor("#EFF1F9");
+        getWindow().setStatusBarColor(bg);
+        getWindow().setNavigationBarColor(bg);
+        if (web != null) web.setBackgroundColor(bg);
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsetsController c = getWindow().getInsetsController();
+            if (c != null) {
+                int f = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                c.setSystemBarsAppearance(dark ? 0 : f, f);
+            }
+        }
     }
 
     @Override protected void onSaveInstanceState(Bundle out) { super.onSaveInstanceState(out); web.saveState(out); }
 
     WebResourceResponse asset(String path) {
-        if (path.equals("/") || path.isEmpty()) path = "/index.html";
+        if (path.equals("/") || path.isEmpty()) path = "/ios.html";
         String file = "www" + path;
         String mime = "text/plain";
         if (path.endsWith(".html")) mime = "text/html";
@@ -167,6 +182,8 @@ public class MainActivity extends Activity {
     void js(String code) { runOnUiThread(() -> web.evaluateJavascript(code, null)); }
 
     class Bridge {
+        /** web UI theme changed: status / navigation bar follow it */
+        @JavascriptInterface public void setTheme(boolean dark, String accent) { runOnUiThread(() -> applyBars(dark)); }
         @JavascriptInterface public String platform() { return "android"; }
         @JavascriptInterface public String version() { return BuildConfigHolder.VERSION; }
         @JavascriptInterface public void play(String json) {

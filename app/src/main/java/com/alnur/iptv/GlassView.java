@@ -51,8 +51,11 @@ public class GlassView extends FrameLayout {
         bmpPaint.setColorFilter(new ColorMatrixColorFilter(cm));
         rim.setStyle(Paint.Style.STROKE);
         rim.setStrokeWidth(Math.max(1.5f, 1.3f * c.getResources().getDisplayMetrics().density));
-        blur.views.add(this);
     }
+
+    // only glass that is on screen is refreshed (buttons are re-created when the layout changes)
+    @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); if (!blur.views.contains(this)) blur.views.add(this); }
+    @Override protected void onDetachedFromWindow() { blur.views.remove(this); super.onDetachedFromWindow(); }
 
     float r() { return radius < 0 ? Math.min(getWidth(), getHeight()) / 2f : radius; }
 
