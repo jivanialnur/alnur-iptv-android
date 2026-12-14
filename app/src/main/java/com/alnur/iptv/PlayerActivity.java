@@ -74,7 +74,7 @@ public class PlayerActivity extends Activity {
     static PlayerActivity current; // the one playing now (a new channel closes the old one, also when it is minimised)
     boolean pipActive, stoppedNow;
     ImageView playBtn, prevBtn, nextBtn, backBtn, numBtn, muteBtn;
-    View rwBtn, ffBtn, linkBtn, dlBtn, openBtn;
+    View rwBtn, ffBtn, linkBtn, dlBtn, openBtn, recBtn;
     LinearLayout bottomBar;
     SeekBar seek, vol;
     boolean stoppedForOther;
@@ -178,10 +178,96 @@ public class PlayerActivity extends Activity {
 
     Item cur() { return items.get(index); }
     boolean isLive() { String k = cur().kind; return "live".equals(k); }
+    boolean isRec() { return "rec".equals(cur().kind); }
+
+    // ------------------------------------------------------------------ ⏺ Rec (like the iPhone app): VLC writes the stream it receives to a file
+    static java.io.File recDir(Context c) { java.io.File d = new java.io.File(c.getExternalFilesDir(null), "Recordings"); d.mkdirs(); return d; }
+    static String recList(Context c) {
+        JSONArray a = new JSONArray();
+        java.io.File[] fs = recDir(c).listFiles();
+        if (fs != null) {
+            java.util.Arrays.sort(fs, (x, y) -> Long.compare(y.lastModified(), x.lastModified()));
+            for (java.io.File f : fs) {
+                if (!f.isFile() || f.length() < 1024) continue;
+                String n = f.getName(); int dot = n.lastIndexOf('.');
+                try { a.put(new JSONObject().put("name", dot > 0 ? n.substring(0, dot) : n).put("path", f.getAbsolutePath()).put("size", f.length()).put("time", f.lastModified())); } catch (Exception ignored) { }
+            }
+        }
+        return a.toString();
+    }
+    long recStart = 0;           // 0 = not recording
+    String recName;
+    void toggleRec() {
+        if (recStart > 0) { stopRec(true); return; }
+        if (isRec()) return;
+        java.io.File d = recDir(this);
+        boolean ok = false;
+        try { ok = mp.record(d.getAbsolutePath()); } catch (Throwable ignored) { }
+        if (!ok) { osd("Recording is not possible right now", 2000); return; }
+        recStart = System.currentTimeMillis();
+        recName = cur().name;
+        osd("⏺ Recording started", 1500);
+        updateRecChip();
+        showControls();
+    }
+    /** stop + give the file a readable name: "Channel 2026-12-14 20-10.ts" */
+    void stopRec(boolean say) {
+        if (recStart <= 0) return;
+        final long st = recStart; final String nm = recName;
+        recStart = 0;
+        try { mp.record(null); } catch (Throwable ignored) { }
+        updateRecChip();
+        if (say) osd("⏹ Saved in Library → Recordings", 2200);
+        final java.io.File dir = recDir(this);
+        new Thread(() -> {   // a thread, not the handler: also runs when the player closes right away
+            try { Thread.sleep(900); } catch (InterruptedException ignored) { }
+            java.io.File[] fs = dir.listFiles();
+            if (fs == null) return;
+            for (java.io.File f : fs) {
+                if (f.lastModified() < st - 2000 || f.getName().startsWith(safeName(nm))) continue;
+                String n = f.getName(), ext = n.lastIndexOf('.') > 0 ? n.substring(n.lastIndexOf('.')) : ".ts";
+                String base = safeName(nm) + " " + new java.text.SimpleDateFormat("yyyy-MM-dd HH-mm", Locale.US).format(new java.util.Date(st));
+                java.io.File to = new java.io.File(f.getParentFile(), base + ext);
+                for (int k = 2; to.exists(); k++) to = new java.io.File(f.getParentFile(), base + " (" + k + ")" + ext);
+                f.renameTo(to);
+            }
+        }).start();
+    }
+    static String safeName(String s) { String r = (s == null ? "Recording" : s).replaceAll("[\\\\/:*?\"<>|]", " ").trim(); return r.length() > 60 ? r.substring(0, 60).trim() : r.isEmpty() ? "Recording" : r; }
+    void updateRecChip() {
+        if (recBtn == null) return;
+        TextView t = (TextView) recBtn.getTag();
+        t.setVisibility(View.VISIBLE);
+        if (recStart > 0) t.setText("● REC " + fmt((System.currentTimeMillis() - recStart) / 1000));
+        else t.setText("Rec");
+        t.setTextColor(recStart > 0 ? Color.rgb(255, 90, 90) : Color.WHITE);
+        if (recStart <= 0) adaptLayout();
+    }
+
+    // ------------------------------------------------------------------ sleep timer
+    long sleepAt = 0; boolean sleepAtEnd;
+    final Runnable sleepRun = () -> { osd("😴 Sleep timer – good night", 1500); h.postDelayed(this::finishWithResult, 1500); };
+    void sleepMenu() {
+        final int[] mins = {0, 15, 30, 45, 60, 90, 120, -1};
+        String[] n = new String[isLive() ? mins.length - 1 : mins.length];
+        for (int i = 0; i < n.length; i++) n[i] = mins[i] == 0 ? "Off" : mins[i] < 0 ? "At the end of this video" : mins[i] + " minutes";
+        new AlertDialog.Builder(this).setTitle("Sleep timer").setItems(n, (d, w) -> {
+            h.removeCallbacks(sleepRun); sleepAt = 0; sleepAtEnd = false;
+            if (mins[w] > 0) { sleepAt = System.currentTimeMillis() + mins[w] * 60000L; h.postDelayed(sleepRun, mins[w] * 60000L); osd("😴 Sleep in " + mins[w] + " min"); }
+            else if (mins[w] < 0) { sleepAtEnd = true; osd("😴 Stops after this video"); }
+            else osd("Sleep timer off");
+        }).show();
+    }
+    String sleepLabel() {
+        if (sleepAtEnd) return "end of video";
+        if (sleepAt <= 0) return "Off";
+        return Math.max(1, (sleepAt - System.currentTimeMillis() + 59999) / 60000) + " min left";
+    }
 
     // ------------------------------------------------------------------ playback
     void playIndex(int i, boolean first) {
         if (!first) savePos();
+        cancelNext();
         index = i;
         ended = false; retries = 0; aheadSmooth = 0;
         Item it = cur();
@@ -198,7 +284,9 @@ public class PlayerActivity extends Activity {
         durTime.setVisibility(live ? View.GONE : View.VISIBLE);
         curTime.setVisibility(live ? View.GONE : View.VISIBLE);
         numBtn.setVisibility(live ? View.VISIBLE : View.GONE);
-        dlBtn.setVisibility(live ? View.GONE : View.VISIBLE);
+        dlBtn.setVisibility(live || isRec() ? View.GONE : View.VISIBLE);
+        recBtn.setVisibility(isRec() ? View.GONE : View.VISIBLE);
+        linkBtn.setVisibility(isRec() ? View.GONE : View.VISIBLE);
         boolean many = items.size() > 1;
         prevBtn.setAlpha(many ? 1f : 0.3f); nextBtn.setAlpha(many ? 1f : 0.3f);
         curTime.setText(""); durTime.setText("");
@@ -208,6 +296,7 @@ public class PlayerActivity extends Activity {
     }
 
     void start(String url, long startMs) {
+        stopRec(true);   // a new connection = a new file
         stoppedForOther = false;
         spinner.setVisibility(View.VISIBLE);
         try { mp.stop(); } catch (Exception ignored) { }
@@ -217,7 +306,7 @@ public class PlayerActivity extends Activity {
         m.addOption(":network-caching=" + (isLive() ? 2000 : 3000));
         m.addOption(":http-reconnect");
         if (startMs > 5000) m.addOption(":start-time=" + (startMs / 1000.0));
-        if (!isLive()) {
+        if (!isLive() && url.startsWith("http")) {
             // keep what was downloaded (128 MB ring buffer, ~5–10 min of a 1080p episode): jumping back or forward
             // inside it plays from memory instead of opening a new connection to the server
             m.addOption(":stream-filter=prefetch");
@@ -267,15 +356,36 @@ public class PlayerActivity extends Activity {
             return;
         }
         ended = true;
+        stopRec(true);
         Item it = cur();
         it.lastPos = 0; it.lastDur = Math.max(it.lastDur, mp.getLength() / 1000);
+        if (sleepAtEnd) { sleepRun.run(); return; }
         if (autoNext && index + 1 < items.size()) {
-            toast("Next episode…");
-            h.postDelayed(() -> playIndex(index + 1, false), 1500);
+            nextIn = 5; nextArmed = true; nextTick.run();      // like the iPhone: 5 s countdown, tap to cancel
         } else {
             setPlayIcon(false);
             showControls();
         }
+    }
+
+    int nextIn = 0;              // > 0 while "Next episode in n s" is shown
+    final Runnable nextTick = new Runnable() {
+        @Override public void run() {
+            if (nextIn <= 0) return;
+            msg.setText("Next episode in " + nextIn + " s\n" + items.get(index + 1).name + "\n\nTap to cancel");
+            msgBox.setVisibility(View.VISIBLE);
+            nextIn--;
+            h.postDelayed(nextIn == 0 ? goNext : this, 1000);
+        }
+    };
+    final Runnable goNext = () -> { msgBox.setVisibility(View.GONE); if (index + 1 < items.size()) playIndex(index + 1, false); };
+    boolean nextPending() { return nextIn > 0 || nextArmed; }
+    boolean nextArmed;           // set while the countdown runs (incl. its last second)
+    void cancelNext() {
+        h.removeCallbacks(nextTick); h.removeCallbacks(goNext);
+        boolean was = nextIn > 0 || nextArmed;
+        nextIn = 0; nextArmed = false;
+        if (was && msgBox != null) msgBox.setVisibility(View.GONE);
     }
 
     void onError() {
@@ -296,14 +406,16 @@ public class PlayerActivity extends Activity {
                 if (d > 0) {
                     if (!seeking) { seek.setMax((int) (d / 1000)); seek.setProgress((int) (t / 1000)); }
                     seek.setSecondaryProgress((int) (Math.min(d, t + bufferedAheadMs()) / 1000));
-                    curTime.setText(fmt(t / 1000)); durTime.setText(fmt(d / 1000));
+                    curTime.setText(fmt(t / 1000)); durTime.setText(showRemaining ? "-" + fmt((d - t) / 1000) : fmt(d / 1000));
                     Item it = cur();
                     if (!ended && t > 0) { it.lastPos = t / 1000; it.lastDur = d / 1000; }
                 }
             }
+            if (recStart > 0) updateRecChip();
             h.postDelayed(this, 500);
         }
     };
+    boolean showRemaining;   // tap on the duration: total ⇄ −remaining (remembered)
 
     /** Grey part of the seek bar = what is really downloaded ahead of the playing point:
      *  bytes read from the server but not yet used by the player (since the last jump) ÷ bitrate, + the 3 s VLC holds.
@@ -434,24 +546,34 @@ public class PlayerActivity extends Activity {
 
     // ------------------------------------------------------------------ gestures (like YouTube): left third = brightness, right third = volume,
     // middle: swipe DOWN = minimise to a small floating window (picture-in-picture); in that window drag it to ✕ to close
-    float downX, downY, startVal; boolean swiping, capAt150; int swipeSide;
+    float downX, downY, startVal; boolean swiping, capAt150, edgeStart, edgeDone, hold2x; int swipeSide;
+    float rateBefore2x = 1f;
+    void end2x() { if (!hold2x) return; hold2x = false; try { mp.setRate(rateBefore2x); } catch (Exception ignored) { } osdBox.setVisibility(View.GONE); }
     GestureDetector gd;
 
     boolean handleTouch(MotionEvent ev) {
+        int act = ev.getActionMasked();
+        if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) end2x();
+        if (edgeDone && act != MotionEvent.ACTION_DOWN) return true;   // the edge swipe already went Back
         if (gd.onTouchEvent(ev)) return true;
         int w = root.getWidth(), hgt = root.getHeight();
         switch (ev.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                downX = ev.getX(); downY = ev.getY(); swiping = false;
+                downX = ev.getX(); downY = ev.getY(); swiping = false; edgeDone = false;
+                edgeStart = downX < 40 * density || downX > w - 40 * density;   // sideways from the edge = Back
                 swipeSide = downX > w * 2 / 3f ? 1 : downX < w / 3f ? 0 : 2;
                 startVal = swipeSide == 1 ? level() / 100f : currentBrightness();
                 capAt150 = level() < 150; // one swipe stops at 150 %; swipe again to go further
                 return true;
             case MotionEvent.ACTION_MOVE:
-                float dy = downY - ev.getY();
+                float dy = downY - ev.getY(), dxe = Math.abs(ev.getX() - downX);
+                if (edgeStart && !swiping && dxe > 70 * density && Math.abs(dy) < dxe * 0.6f) {
+                    edgeDone = true; osd("‹ Back", 700); backOrMinimise(); return true;
+                }
                 if (!swiping && Math.abs(dy) > 24 * density && Math.abs(dy) > Math.abs(ev.getX() - downX)) swiping = true;
                 if (swiping && swipeSide == 2) {
                     if (-dy > 40 * density) osd("⬇ Release to minimise");
+                    else if (dy > 40 * density) osd(scaleMode == 1 ? "⤡ Release: Fit" : "⤢ Release: Fill screen");
                     return true;
                 }
                 if (swiping) {
@@ -472,6 +594,7 @@ public class PlayerActivity extends Activity {
                 return true;
             case MotionEvent.ACTION_UP:
                 if (swiping && swipeSide == 2 && ev.getY() - downY > Math.max(120 * density, hgt * 0.18f) && !minimise()) toast("Minimise is not available on this tablet");
+                else if (swiping && swipeSide == 2 && downY - ev.getY() > Math.max(90 * density, hgt * 0.12f)) { scaleMode = scaleMode == 1 ? 0 : 1; applyScale(); osd("⤢ " + SCALE_NAMES[scaleMode]); }
                 swiping = false;
                 return true;
             default:
@@ -527,6 +650,11 @@ public class PlayerActivity extends Activity {
         panelView.setLayoutParams(bl);
         vol.setVisibility(portrait ? View.GONE : View.VISIBLE);
         aspectBtn.setVisibility(portrait ? View.GONE : View.VISIBLE);
+        // upright: the top chips show only their icons (Rec keeps its running time)
+        for (View c : new View[]{linkBtn, dlBtn, openBtn, recBtn}) {
+            TextView t = (TextView) c.getTag();
+            if (t != null) t.setVisibility(portrait && !(c == recBtn && recStart > 0) ? View.GONE : View.VISIBLE);
+        }
         if (soundPanel != null) {
             FrameLayout.LayoutParams pl = (FrameLayout.LayoutParams) soundPanel.getLayoutParams();
             pl.width = dp(portrait ? 330 : 360);
@@ -606,6 +734,7 @@ public class PlayerActivity extends Activity {
         TextView t = new TextView(this); t.setText(text); t.setTextColor(Color.WHITE); t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14); t.setTypeface(Typeface.DEFAULT_BOLD);
         LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(-2, -2); tl.leftMargin = dp(8);
         c.addView(t, tl);
+        g.setTag(t);
         return g;
     }
 
@@ -656,11 +785,13 @@ public class PlayerActivity extends Activity {
         subtitle = new TextView(this); subtitle.setTextColor(Color.argb(200, 255, 255, 255)); subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13); subtitle.setSingleLine(true);
         titles.addView(title); titles.addView(subtitle);
         top.addView(titles, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        recBtn = chip(R.drawable.ic_rec, "Rec");
         linkBtn = chip(R.drawable.ic_link, "Link");
         dlBtn = chip(R.drawable.ic_download, "Download");
         openBtn = chip(R.drawable.ic_open, "Open in…");
         LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-2, dp(44)); cl.leftMargin = dp(10);
-        top.addView(linkBtn, cl);
+        top.addView(recBtn, new LinearLayout.LayoutParams(cl));
+        top.addView(linkBtn, new LinearLayout.LayoutParams(cl));
         top.addView(dlBtn, new LinearLayout.LayoutParams(cl));
         top.addView(openBtn, new LinearLayout.LayoutParams(cl));
         controls.addView(top, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
@@ -761,7 +892,14 @@ public class PlayerActivity extends Activity {
         linkBtn.setOnClickListener(v -> showLink());
         dlBtn.setOnClickListener(v -> askDownload());
         openBtn.setOnClickListener(v -> openInOtherApp());
-        msg.setOnClickListener(v -> { msgBox.setVisibility(View.GONE); retries = 0; start(cur().url, isLive() ? 0 : Math.max(0, cur().lastPos * 1000)); });
+        recBtn.setOnClickListener(v -> toggleRec());
+        showRemaining = getSharedPreferences("player", MODE_PRIVATE).getBoolean("remaining", false);
+        durTime.setOnClickListener(v -> {
+            showRemaining = !showRemaining;
+            getSharedPreferences("player", MODE_PRIVATE).edit().putBoolean("remaining", showRemaining).apply();
+            showControls();
+        });
+        msg.setOnClickListener(v -> { if (nextPending()) { cancelNext(); setPlayIcon(false); showControls(); osd("Auto-next cancelled"); return; } msgBox.setVisibility(View.GONE); retries = 0; start(cur().url, isLive() ? 0 : Math.max(0, cur().lastPos * 1000)); });
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar s, int p, boolean user) { if (user) curTime.setText(fmt(p)); }
             @Override public void onStartTrackingTouch(SeekBar s) { seeking = true; h.removeCallbacks(hideCtl); }
@@ -789,7 +927,14 @@ public class PlayerActivity extends Activity {
                 if (e.getX() < w / 3f) seekBy(-10); else if (e.getX() > w * 2 / 3f) seekBy(10); else togglePlay();
                 return true;
             }
+            @Override public void onLongPress(MotionEvent e) {
+                // hold on the right side = 2× while held (like the iPhone / YouTube)
+                if (isLive() || swiping || e.getX() < root.getWidth() * 2 / 3f || !mp.isPlaying()) return;
+                hold2x = true; rateBefore2x = mp.getRate(); mp.setRate(2f);
+                osd.setText("2× ▶▶"); osdBox.setVisibility(View.VISIBLE); h.removeCallbacks(hideOsd);
+            }
             @Override public boolean onFling(MotionEvent e1, MotionEvent e2, float vx, float vy) {
+                if (edgeStart) return false;
                 // horizontal fling on a live channel = change channel
                 if (e1 != null && isLive() && Math.abs(vx) > Math.abs(vy) * 1.5 && Math.abs(e2.getX() - e1.getX()) > 120 * density) { zap(vx < 0 ? 1 : -1); return true; }
                 return false;
@@ -863,12 +1008,12 @@ public class PlayerActivity extends Activity {
     static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f};
     void settingsMenu() {
         String al = "Auto-level (same loudness on every channel): " + (Sound.auto(this) ? "ON" : "OFF");
-        String[] opts = isLive() ? new String[]{"Aspect ratio: " + SCALE_NAMES[scaleMode], al}
-                : new String[]{"Speed: " + speedName(mp.getRate()), "Aspect ratio: " + SCALE_NAMES[scaleMode], al};
-        new AlertDialog.Builder(this).setTitle("Settings").setItems(opts, (d, w) -> {
-            int k = isLive() ? w + 1 : w;
-            if (k == 0) speedMenu(); else if (k == 1) scaleMenu(); else toggleAutoLevel();
-        }).show();
+        ArrayList<String> o = new ArrayList<>(); ArrayList<Runnable> a = new ArrayList<>();
+        if (!isLive()) { o.add("Speed: " + speedName(mp.getRate())); a.add(this::speedMenu); }
+        o.add("Aspect ratio: " + SCALE_NAMES[scaleMode]); a.add(this::scaleMenu);
+        o.add("😴 Sleep timer: " + sleepLabel()); a.add(this::sleepMenu);
+        o.add(al); a.add(this::toggleAutoLevel);
+        new AlertDialog.Builder(this).setTitle("Settings").setItems(o.toArray(new String[0]), (d, w) -> a.get(w).run()).show();
     }
     void toggleAutoLevel() {
         boolean on = !Sound.auto(this);
@@ -1038,6 +1183,7 @@ public class PlayerActivity extends Activity {
     }
 
     void finishWithResult() {
+        stopRec(false);
         result = buildResult(null);
         setResult(RESULT_OK);
         finish();
@@ -1055,7 +1201,7 @@ public class PlayerActivity extends Activity {
         super.onStop();
         stoppedNow = true;
         if (pipActive) { finishWithResult(); return; } // small window closed
-        if (mp != null && isLive()) mp.stop(); // free the server connection (only 1 allowed)
+        if (mp != null && isLive()) { stopRec(false); mp.stop(); } // free the server connection (only 1 allowed)
     }
 
     @Override
@@ -1069,6 +1215,7 @@ public class PlayerActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (recStart > 0 && mp != null) { try { mp.record(null); } catch (Throwable ignored) { } recStart = 0; }
         h.removeCallbacksAndMessages(null);
         if (result == null && !items.isEmpty()) result = buildResult(null);
         if (current == this) current = null;

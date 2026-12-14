@@ -73,3 +73,16 @@ APK goes to the user via SendUserFile + `C:\Users\HP\Downloads` (device_commit_f
   (`markSeek`), so it never shows more than is really there. Not yet tested on the tablet.
 - 1.5.2: "📺 Free Channels" card (added in 1.3.0) REMOVED on user's request (was only a trial) – code deleted from android-post.js + android.css.
   Do not add it back.
+- 1.6.0 (user: "make it same to same as the iPhone app", repo alnur-iptv-iphone): `web/android-ios.js` + `web/android-ios.css`
+  (Android-only, sync-web.sh copies + injects them after android-post.js / android.css): rail hidden → floating glass bottom tab bar
+  Home · Live · Movies · Series · Library + ⚙ in the top bar (Settings); Home = big Continue-watching hero + rows (Continue watching,
+  Favourite channels, Last watched channels, Recently added movies / series); Live forced to list rows (logo on light tile, "CH n"
+  capsule), Movies/Series forced to poster grid (wraps renderList); details modal = hero (backdrop on top); Library view `#libview`
+  (Favourites with Edit + drag ☰ to sort → rebuilds S.fav order, History, Downloads via dlList, Recordings via recList);
+  Settings → Appearance Auto/Light/Dark (+ bridge nightMode, MainActivity.onConfigurationChanged → __onNightChanged) + 8 accents.
+  Player: ⏺ Rec chip (libVLC `mp.record(dir)` → getExternalFilesDir/Recordings, renamed "Channel yyyy-MM-dd HH-mm.ts",
+  stops on reconnect/close; bridge recList/recPlay/recDelete, kind "rec" = local file), ⚙ → Sleep timer (min / end of video),
+  hold right third = 2× while held, sideways swipe from the 40dp edge = Back, middle swipe up = Fill ⇄ Fit, tap duration =
+  −remaining (pref "player"), auto-next episode = 5 s countdown (tap to cancel), portrait top chips = icons only.
+  Web test: Playwright + iOS repo test/mock.js + a tiny /proxy server (scratch). Not in 1.6.0 (iPhone has it): online subtitle search
+  in the player, TV Guide (server has no EPG). Not yet tested on the tablet.

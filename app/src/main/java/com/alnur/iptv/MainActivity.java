@@ -214,6 +214,25 @@ public class MainActivity extends Activity {
             final long fv = v;
             runOnUiThread(() -> Downloads.show(MainActivity.this, fv));
         }
+        // Settings → Appearance "Auto" follows the tablet's dark mode
+        @JavascriptInterface public boolean nightMode() {
+            return (getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        }
+        // Library → Recordings (files the player's ⏺ Rec made)
+        @JavascriptInterface public String recList() { return PlayerActivity.recList(MainActivity.this); }
+        @JavascriptInterface public void recDelete(String path) {
+            java.io.File f = new java.io.File(path);
+            if (f.getParentFile() != null && f.getParentFile().equals(PlayerActivity.recDir(MainActivity.this))) f.delete();
+        }
+        @JavascriptInterface public void recPlay(String path, String name) {
+            java.io.File f = new java.io.File(path);
+            if (!f.exists()) return;
+            try {
+                org.json.JSONObject it = new org.json.JSONObject().put("name", name).put("kind", "rec").put("url", Uri.fromFile(f).toString()).put("sub", "Recording").put("key", "");
+                PlayerActivity.pending = new org.json.JSONObject().put("items", new org.json.JSONArray().put(it)).put("index", 0).toString();
+                runOnUiThread(() -> startActivityForResult(new Intent(MainActivity.this, PlayerActivity.class), REQ_PLAY));
+            } catch (Exception ignored) { }
+        }
         @JavascriptInterface public void toast(String t) { runOnUiThread(() -> Toast.makeText(MainActivity.this, t, Toast.LENGTH_SHORT).show()); }
         @JavascriptInterface public void exit() { runOnUiThread(() -> moveTaskToBack(true)); }
         @JavascriptInterface public void keepAwake(boolean on) {
@@ -249,5 +268,10 @@ public class MainActivity extends Activity {
 
     @Override protected void onPause() { super.onPause(); web.onPause(); }
     @Override protected void onResume() { super.onResume(); web.onResume(); deliverPlayerResult(); }
+
+    @Override public void onConfigurationChanged(android.content.res.Configuration c) {
+        super.onConfigurationChanged(c);
+        if (web != null) web.evaluateJavascript("window.__onNightChanged && window.__onNightChanged()", null); // dark mode switched
+    }
     @Override protected void onDestroy() { if (inst == this) inst = null; super.onDestroy(); }
 }
